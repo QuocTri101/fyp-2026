@@ -4,7 +4,7 @@ namespace InvoiceApi.Application.DTOs
         int Id,
         string InvoiceNumber,
         int OrderId,
-        int ClientId,
+        int UserId,
         string CustomerName,
         string CustomerEmail,
         string CustomerAddress,

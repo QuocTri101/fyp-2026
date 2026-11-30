@@ -8,7 +8,7 @@ export interface Invoice {
   id: number
   invoiceNumber: string
   orderId: number
-  clientId: number
+  userId: number
   customerName: string
   customerEmail: string
   customerAddress: string

@@ -40,7 +40,7 @@ namespace InvoiceApi.Application.Services
             var invoice = new Invoice
             {
                 OrderId = order.Id,
-                ClientId = order.ClientId,
+                UserId = order.ClientId,
                 CustomerName = customer.Name,
                 CustomerEmail = customer.Email,
                 CustomerAddress = customer.Address,

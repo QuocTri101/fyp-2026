@@ -14,7 +14,7 @@ namespace InvoiceApi.Infrastructure.Data
                 e.Property(i => i.InvoiceNumber).HasMaxLength(50).IsRequired();
                 e.HasIndex(i => i.InvoiceNumber).IsUnique();
                 e.HasIndex(i => i.OrderId).IsUnique();   // one invoice per order
-                e.HasIndex(i => i.ClientId);
+                e.HasIndex(i => i.UserId);
 
                 e.Property(i => i.Status).HasConversion<string>().HasMaxLength(20);
 

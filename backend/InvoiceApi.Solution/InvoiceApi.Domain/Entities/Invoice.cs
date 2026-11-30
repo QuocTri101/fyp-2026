@@ -7,7 +7,7 @@ namespace InvoiceApi.Domain.Entities
         public string InvoiceNumber { get; set; } = string.Empty;
 
         public int OrderId { get; set; }
-        public int ClientId { get; set; }
+        public int UserId { get; set; }
 
         public string CustomerName { get; set; } = string.Empty;
         public string CustomerEmail { get; set; } = string.Empty;

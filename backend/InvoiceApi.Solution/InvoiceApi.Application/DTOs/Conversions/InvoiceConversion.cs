@@ -8,7 +8,7 @@ namespace InvoiceApi.Application.DTOs.Conversions
             i.Id,
             i.InvoiceNumber,
             i.OrderId,
-            i.ClientId,
+            i.UserId,
             i.CustomerName,
             i.CustomerEmail,
             i.CustomerAddress,

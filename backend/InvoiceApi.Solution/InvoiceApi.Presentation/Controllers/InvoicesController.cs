@@ -30,7 +30,7 @@ namespace InvoiceApi.Presentation.Controllers
 
         private bool IsAdmin => User.IsInRole("Admin");
 
-        private bool CanAccess(Invoice invoice) => IsAdmin || invoice.ClientId == CallerId;
+        private bool CanAccess(Invoice invoice) => IsAdmin || invoice.UserId == CallerId;
 
         private const string NoUserId = "Your token has no user id. Please log in again.";
 
@@ -41,7 +41,7 @@ namespace InvoiceApi.Presentation.Controllers
 
             var list = IsAdmin
                 ? await invoices.GetAllAsync()
-                : await invoices.GetInvoicesAsync(i => i.ClientId == CallerId);
+                : await invoices.GetInvoicesAsync(i => i.UserId == CallerId);
             return Ok(InvoiceConversion.ToDTOs(list));
         }
 
