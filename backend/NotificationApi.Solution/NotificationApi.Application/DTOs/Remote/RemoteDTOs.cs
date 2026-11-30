@@ -14,5 +14,5 @@ namespace NotificationApi.Application.DTOs.Remote
     public record RemoteUser(int Id, string Name, string PhoneNumber, string Address, string Email, string Role);
 
     // GET /api/invoices/{id} (InvoiceApi)
-    public record RemoteInvoice(int Id, string InvoiceNumber, int OrderId, int ClientId, decimal Total, DateTime IssuedAt);
+    public record RemoteInvoice(int Id, string InvoiceNumber, int OrderId, int UserId, decimal Total, DateTime IssuedAt);
 }

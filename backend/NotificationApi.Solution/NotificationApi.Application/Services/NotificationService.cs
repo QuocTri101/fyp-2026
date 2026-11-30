@@ -69,14 +69,14 @@ namespace NotificationApi.Application.Services
             try
             {
                 var invoice = await GetAsync<RemoteInvoice>($"/api/invoices/{invoiceId}", authorization, ct);
-                if (invoice is null || (!isStaff && invoice.ClientId != callerId))
+                if (invoice is null || (!isStaff && invoice.UserId != callerId))
                     return new Response(false, "Invoice not found, or it is not yours.");
 
                 var pdf = await GetBytesAsync($"/api/invoices/{invoiceId}/pdf", authorization, ct);
                 if (pdf is null)
                     return new Response(false, "The invoice PDF could not be loaded.");
 
-                var customer = await GetAsync<RemoteUser>($"/api/auth/{invoice.ClientId}", authorization, ct);
+                var customer = await GetAsync<RemoteUser>($"/api/auth/{invoice.UserId}", authorization, ct);
                 if (customer is null || string.IsNullOrWhiteSpace(customer.Email))
                     return new Response(false, "The customer's email address could not be loaded.");
 
