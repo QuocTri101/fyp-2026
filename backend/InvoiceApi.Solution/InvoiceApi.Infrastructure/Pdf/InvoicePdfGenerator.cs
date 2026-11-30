@@ -1,15 +1,18 @@
 using InvoiceApi.Application.Interfaces;
 using InvoiceApi.Domain.Entities;
 using Microsoft.Extensions.Configuration;
+using QRCoder;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
-using QRCoder;
+using System.Globalization;
 
 namespace InvoiceApi.Infrastructure.Pdf
 {
     public class InvoicePdfGenerator(IConfiguration config) : IInvoicePdfGenerator
     {
+        private static string Vnd(decimal value) => value.ToString("N0", new CultureInfo("vi-VN")) + " VND";
+
         static InvoicePdfGenerator()
         {
             // QuestPDF's free license for small projects and education.
@@ -76,15 +79,15 @@ namespace InvoiceApi.Infrastructure.Pdf
 
                             table.Cell().Element(BodyCell).Text(invoice.ServiceName);
                             table.Cell().Element(BodyCell).AlignRight().Text(invoice.Quantity.ToString());
-                            table.Cell().Element(BodyCell).AlignRight().Text($"{invoice.UnitPrice:N2}");
-                            table.Cell().Element(BodyCell).AlignRight().Text($"{invoice.Subtotal:N2}");
+                            table.Cell().Element(BodyCell).AlignRight().Text($"{Vnd(invoice.UnitPrice)}");
+                            table.Cell().Element(BodyCell).AlignRight().Text($"{Vnd(invoice.Subtotal)}");
                         });
 
                         col.Item().AlignRight().Column(c =>
                         {
-                            c.Item().Text($"Subtotal: {invoice.Subtotal:N2}");
-                            c.Item().Text($"Tax ({invoice.TaxRate:P0}): {invoice.TaxAmount:N2}");
-                            c.Item().Text($"Total: {invoice.Total:N2}").Bold().FontSize(14);
+                            c.Item().Text($"Subtotal: {Vnd(invoice.Subtotal)}");
+                            c.Item().Text($"Tax ({invoice.TaxRate:P0}): {Vnd(invoice.TaxAmount)}");
+                            c.Item().Text($"Total: {Vnd(invoice.Total)}").Bold().FontSize(14);
                         });
                         if (!string.IsNullOrEmpty(invoice.PickupCode))
                         {

@@ -12,7 +12,7 @@ namespace NotificationApi.Application.Templates
         public const string QrContentId = "pickup-qr@carservice";
 
         private static string Enc(string? text) => WebUtility.HtmlEncode(text ?? string.Empty);
-        private static string Money(decimal value) => value.ToString("N2", CultureInfo.InvariantCulture);
+        private static string Money(decimal value) => value.ToString("N0", new CultureInfo("vi-VN")) + " VND";
 
         //ABCD1234 becomes ABCD-1234, easier to read out loud
         public static string FormatCode(string code) =>

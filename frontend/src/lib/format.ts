@@ -1,9 +1,7 @@
-/**
- * Optional currency for prices. Create frontend/.env with, for example:
- *   VITE_CURRENCY=VND      (or USD, EUR ...)
- * Without it prices show as plain numbers with two decimals.
- */
-const CURRENCY = import.meta.env.VITE_CURRENCY as string | undefined
+// The shop sells in Vietnamese dong, so prices show as "150.000 VND" with no decimals.
+// To use another currency, create frontend/.env with, for example, VITE_CURRENCY=USD.
+const CURRENCY = (import.meta.env.VITE_CURRENCY as string | undefined) ?? 'VND'
+export const PRICE_UNIT = 1000
 
 export function formatPrice(value: number): string {
   if (CURRENCY) {

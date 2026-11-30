@@ -4,6 +4,7 @@ import type { Service, ServiceInput } from '../../api/services'
 import Alert from '../../components/Alert'
 import Button from '../../components/Button'
 import FormField from '../../components/FormField'
+import { PRICE_UNIT, formatPrice } from '../../lib/format'
 import { fileToDataUrl } from '../../lib/image'
 import ServiceTile from './ServiceTile'
 
@@ -15,7 +16,7 @@ interface ServiceFormProps {
 
 export default function ServiceForm({ initial, onSubmit, onCancel }: ServiceFormProps) {
   const [name, setName] = useState(initial?.name ?? '')
-  const [price, setPrice] = useState(initial ? String(initial.price) : '')
+  const [price, setPrice] = useState(initial ? String(initial.price / PRICE_UNIT) : '')
   const [quantity, setQuantity] = useState(initial ? String(initial.quantity) : '')
   const [barcode, setBarcode] = useState(initial?.barcode ?? '')
   const [imageUrl, setImageUrl] = useState<string | null>(initial?.imageUrl ?? null)
@@ -37,10 +38,12 @@ export default function ServiceForm({ initial, onSubmit, onCancel }: ServiceForm
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    const priceNum = Number(price)
+    const thousands = Number(price)
+    const priceNum = thousands * PRICE_UNIT
     const qtyNum = Number(quantity)
     if (!name.trim()) return setError('Enter a service name.')
-    if (!Number.isFinite(priceNum) || priceNum <= 0) return setError('Price must be greater than 0.')
+    if (!Number.isInteger(thousands) || thousands < 1)
+      return setError('Enter the price as a whole number of thousands, at least 1 (1 means 1.000 VND).')
     if (!Number.isInteger(qtyNum) || qtyNum < 0) return setError('Availability must be a whole number, 0 or more.')
     const code = barcode.replace(/\s/g, '')
     if (code && !/^\d{8,14}$/.test(code)) return setError('A barcode has 8 to 14 digits.')
@@ -77,8 +80,33 @@ export default function ServiceForm({ initial, onSubmit, onCancel }: ServiceForm
       </div>
       <FormField label="Service name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
       <div className="grid gap-4 sm:grid-cols-2">
-        <FormField label="Price" type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
-        <FormField
+        <div>
+          <label htmlFor="price" className="mb-1.5 block text-sm font-semibold">
+            Price
+          </label>
+          <div className="relative">
+            <input
+              id="price"
+              type="number"
+              inputMode="numeric"
+              min="1"
+              step="1"
+              placeholder="150"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              className="w-full rounded-md border border-line bg-white py-2.5 pl-3 pr-24 text-right text-sm tabular-nums placeholder:text-steel/60"
+            />
+            <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm font-semibold text-steel">
+              000 VND
+            </span>
+          </div>
+      <p className="mt-1 text-xs text-steel">
+            {Number.isInteger(Number(price)) && Number(price) >= 1
+              ? `Saved as ${formatPrice(Number(price) * PRICE_UNIT)}.`
+              : 'Type the thousands: 150 means 150.000 VND.'}
+      </p>
+    </div>
+    <FormField
           label="Availability"
           type="number"
           min="0"

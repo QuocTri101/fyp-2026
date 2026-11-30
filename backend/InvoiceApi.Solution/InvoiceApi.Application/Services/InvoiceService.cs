@@ -35,7 +35,7 @@ namespace InvoiceApi.Application.Services
 
             var taxRate = ReadTaxRate();
             var subtotal = product.Price * order.PurchaseQuantity;
-            var tax = Math.Round(subtotal * taxRate, 2);
+            var tax = Math.Round(subtotal * taxRate, 0, MidpointRounding.AwayFromZero);
 
             var invoice = new Invoice
             {
