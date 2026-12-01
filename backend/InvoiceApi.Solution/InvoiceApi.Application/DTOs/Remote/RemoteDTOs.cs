@@ -1,5 +1,3 @@
-using Microsoft.Identity.Client.NativeInterop;
-
 namespace InvoiceApi.Application.DTOs.Remote
 {
     // Shapes of what the other services return through the gateway.
@@ -11,11 +9,9 @@ namespace InvoiceApi.Application.DTOs.Remote
     public record RemoteOrder(int Id, int ClientId, DateTime OrderDate, List<RemoteOrderItem> Items,
                               string? PickupCode = null, string? Status = null);
 
-
     // GET /api/products/{id} (ProductApi)
     public record RemoteProduct(int Id, string Name, int Quantity, decimal Price);
 
     // GET /api/auth/{id} (AuthApi)
     public record RemoteUser(int Id, string Name, string PhoneNumber, string Address, string Email, string Role);
-    
 }

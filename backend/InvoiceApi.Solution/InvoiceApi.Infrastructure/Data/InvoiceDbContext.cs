@@ -8,7 +8,6 @@ namespace InvoiceApi.Infrastructure.Data
         public DbSet<Invoice> Invoices { get; set; }
         public DbSet<InvoiceLine> InvoiceLines { get; set; }
 
-
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<Invoice>(e =>
@@ -20,12 +19,14 @@ namespace InvoiceApi.Infrastructure.Data
 
                 e.Property(i => i.Status).HasConversion<string>().HasMaxLength(20);
 
-                e.Property(i => i.UnitPrice).HasPrecision(18, 2);
                 e.Property(i => i.Subtotal).HasPrecision(18, 2);
                 e.Property(i => i.TaxAmount).HasPrecision(18, 2);
                 e.Property(i => i.Total).HasPrecision(18, 2);
                 e.Property(i => i.TaxRate).HasPrecision(5, 4);
                 e.Property(i => i.PickupCode).HasMaxLength(12);
+                e.Property(i => i.PaymentMethod).HasMaxLength(20);
+
+                // Deleting an invoice deletes its lines with it.
                 e.HasMany(i => i.Lines).WithOne().HasForeignKey(l => l.InvoiceId).OnDelete(DeleteBehavior.Cascade);
             });
 

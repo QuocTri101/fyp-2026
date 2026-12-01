@@ -1,6 +1,5 @@
 namespace InvoiceApi.Domain.Entities
 {
-    
     public class Invoice
     {
         public int Id { get; set; }
@@ -12,10 +11,6 @@ namespace InvoiceApi.Domain.Entities
         public string CustomerName { get; set; } = string.Empty;
         public string CustomerEmail { get; set; } = string.Empty;
         public string CustomerAddress { get; set; } = string.Empty;
-
-        public string ServiceName { get; set; } = string.Empty;
-        public decimal UnitPrice { get; set; }
-        public int Quantity { get; set; }
 
         public decimal Subtotal { get; set; }
         public decimal TaxRate { get; set; }
