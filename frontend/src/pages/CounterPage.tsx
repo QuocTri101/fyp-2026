@@ -1,6 +1,5 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import { invoicesApi } from '../api/invoices'
 import { ordersApi } from '../api/orders'
 import type { Order } from '../api/orders'
 import { servicesApi } from '../api/services'
@@ -10,26 +9,48 @@ import Barcode from '../components/Barcode'
 import Button from '../components/Button'
 import PageHeader from '../components/PageHeader'
 import StatusBadge from '../components/StatusBadge'
+import OrderItemsList from '../features/orders/OrderItemsList'
+import CheckoutPanel from '../features/payments/CheckoutPanel'
 import { useServices } from '../features/services/useServices'
 import { formatDateTime, formatOrderNo, formatPickupCode, formatPrice, normalizeCode } from '../lib/format'
+import { orderTotal, toServiceMap } from '../lib/orders'
+import type { ServiceMap } from '../lib/orders'
 
 type Result = { kind: 'order'; order: Order } | { kind: 'service'; service: Service }
 
+const REFRESH_MS = 30_000
+
 /**
  * The checkout counter. A USB scanner types the code and presses Enter, exactly like a keyboard,
- * so a focused text box is all it needs. Typing the code by hand works the same way.
+ * so a focused text box is all it needs. Customers who are done also show up in the queue below,
+ * so the code does not have to be typed at all.
  */
 export default function CounterPage() {
   const { services } = useServices()
+  const byId = useMemo(() => toServiceMap(services), [services])
   const inputRef = useRef<HTMLInputElement>(null)
 
   const [code, setCode] = useState('')
   const [result, setResult] = useState<Result | null>(null)
+  const [queue, setQueue] = useState<Order[]>([])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const serviceOf = (id: number) => services.find((s) => s.id === id)
+  const loadQueue = useCallback(async () => {
+    try {
+      const all = await ordersApi.listAll()
+      setQueue(all.filter((o) => o.status === 'Done').sort((a, b) => a.orderDate.localeCompare(b.orderDate)))
+    } catch {
+      // The queue is a convenience. Scanning still works without it.
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadQueue()
+    const timer = window.setInterval(() => void loadQueue(), REFRESH_MS)
+    return () => window.clearInterval(timer)
+  }, [loadQueue])
 
   async function lookup(raw: string) {
     const clean = normalizeCode(raw)
@@ -63,51 +84,31 @@ export default function CounterPage() {
     void lookup(code)
   }
 
-  // Taking payment closes the order, then settles its invoice. The order is the part that must
-  // not fail, so it goes first and the invoice work is reported separately.
-  async function handlePay(order: Order) {
-    if (!order.pickupCode) return
-    setBusy(true)
+  // The payment went through: show the order as paid and drop it from the queue.
+  async function handlePaid(order: Order, message: string) {
+    setNotice(message)
+    setError(null)
+    try {
+      const fresh = order.pickupCode ? await ordersApi.findByCode(order.pickupCode) : null
+      setResult({ kind: 'order', order: fresh ?? { ...order, status: 'Redeemed' } })
+    } finally {
+      await loadQueue()
+      inputRef.current?.focus()
+    }
+  }
+
+  function openFromQueue(order: Order) {
     setError(null)
     setNotice(null)
-    try {
-      await ordersApi.redeem(order.pickupCode)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not close the order.')
-      setBusy(false)
-      inputRef.current?.focus()
-      return
-    }
-
-    let message = `Order ${formatOrderNo(order.id)} is paid and closed.`
-    try {
-      const find = async () => (await invoicesApi.list()).find((i) => i.orderId === order.id)
-      let invoice = await find()
-      if (!invoice) {
-        await invoicesApi.createFromOrder(order.id)
-        invoice = await find()
-      }
-      if (invoice && invoice.status === 'Issued') await invoicesApi.setStatus(invoice.id, 'Paid')
-      message += ' Its invoice is marked as paid.'
-    } catch {
-      setError('The order is closed, but its invoice could not be marked as paid. Do that from the Invoices page.')
-    }
-
-    try {
-      const fresh = await ordersApi.findByCode(order.pickupCode)
-      if (fresh) setResult({ kind: 'order', order: fresh })
-    } finally {
-      setNotice(message)
-      setBusy(false)
-      inputRef.current?.focus()
-    }
+    setResult({ kind: 'order', order })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   return (
     <>
       <PageHeader
         title="Counter"
-        description="Scan a customer's QR code to take their payment and close the order, or scan a product barcode to look it up."
+        description="Take payment for finished jobs. Scan a customer's QR code, or pick them from the queue. Scan a product barcode to look it up."
       />
 
       <form onSubmit={handleSubmit} className="max-w-xl">
@@ -137,27 +138,59 @@ export default function CounterPage() {
         {error && <Alert kind="error">{error}</Alert>}
 
         {result?.kind === 'order' && (
-          <OrderResult order={result.order} service={serviceOf(result.order.productId)} busy={busy} onPay={handlePay} />
+          <OrderResult
+            order={result.order}
+            byId={byId}
+            services={services}
+            onPaid={(message) => handlePaid(result.order, message)}
+          />
         )}
         {result?.kind === 'service' && <ServiceResult service={result.service} />}
       </div>
+
+      <section className="mt-10" aria-label="Waiting for payment">
+        <h2 className="mb-3 font-display text-2xl">
+          Waiting for payment <span className="text-steel">({queue.length})</span>
+        </h2>
+        {queue.length === 0 ? (
+          <p className="max-w-xl rounded-xl border border-dashed border-line p-5 text-sm text-steel">
+            No finished job is waiting. Jobs appear here as soon as a technician marks them finished.
+          </p>
+        ) : (
+          <ul className="grid gap-3 md:grid-cols-2">
+            {queue.map((o) => (
+              <li key={o.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-white p-4">
+                <div className="min-w-0">
+                  <p>
+                    <span className="plate">{formatOrderNo(o.id)}</span>
+                    <span className="ml-2 text-sm text-steel">Customer #{o.clientId}</span>
+                  </p>
+                  <p className="mt-1 font-semibold tabular-nums">{formatPrice(orderTotal(o, byId))} <span className="text-xs font-normal text-steel">before VAT</span></p>
+                </div>
+                <Button size="sm" onClick={() => openFromQueue(o)}>
+                  Checkout
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </>
   )
 }
 
 function OrderResult({
   order,
-  service,
-  busy,
-  onPay,
+  byId,
+  services,
+  onPaid,
 }: {
   order: Order
-  service?: Service
-  busy: boolean
-  onPay: (order: Order) => void
+  byId: ServiceMap
+  services: Service[]
+  onPaid: (message: string) => void
 }) {
   const redeemed = order.status === 'Redeemed'
-  const total = (service?.price ?? 0) * order.purchaseQuantity
 
   return (
     <section className="overflow-hidden rounded-xl border border-line bg-white" aria-label="Order found">
@@ -168,13 +201,7 @@ function OrderResult({
           <StatusBadge status={order.status} />
         </div>
 
-        <div>
-          <p className="font-display text-3xl font-semibold leading-tight">{service?.name ?? `Service ${order.productId}`}</p>
-          <p className="text-steel">
-            Quantity {order.purchaseQuantity}
-            {service && ` · Total ${formatPrice(total)}`}
-          </p>
-        </div>
+        {order.status !== 'Done' && <OrderItemsList order={order} byId={byId} showPrices />}
 
         <dl className="grid grid-cols-2 gap-3 text-sm">
           <div>
@@ -209,11 +236,7 @@ function OrderResult({
             A technician (#{order.technicianId}) is still working on this job. Take payment when it is finished.
           </p>
         )}
-        {order.status === 'Done' && (
-          <Button className="w-full" disabled={busy} onClick={() => onPay(order)}>
-            {busy ? 'Working...' : `Take payment${service ? ` of ${formatPrice(total)}` : ''} and close order`}
-          </Button>
-        )}
+        {order.status === 'Done' && <CheckoutPanel orderId={order.id} services={services} onPaid={onPaid} />}
         {redeemed && (
           <p className="rounded-lg bg-bad/5 px-4 py-3 text-sm font-semibold text-bad">
             This order is already paid and closed. Do not hand over the service again.

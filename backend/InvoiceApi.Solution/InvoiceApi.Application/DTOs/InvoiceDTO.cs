@@ -1,5 +1,13 @@
 namespace InvoiceApi.Application.DTOs
 {
+    public record InvoiceLineDTO(
+        int? ProductId,
+        string ServiceName,
+        decimal UnitPrice,
+        int Quantity,
+        decimal LineTotal
+    );
+
     public record InvoiceDTO(
         int Id,
         string InvoiceNumber,
@@ -8,15 +16,15 @@ namespace InvoiceApi.Application.DTOs
         string CustomerName,
         string CustomerEmail,
         string CustomerAddress,
-        string ServiceName,
-        decimal UnitPrice,
-        int Quantity,
+        List<InvoiceLineDTO> Lines,
         decimal Subtotal,
         decimal TaxRate,
         decimal TaxAmount,
         decimal Total,
         DateTime IssuedAt,
         string Status,
-        string? PickupCode
+        string? PickupCode,
+        DateTime? PaidAt,
+        string? PaymentMethod
     );
 }

@@ -45,6 +45,22 @@ namespace InvoiceApi.Presentation.Controllers
             return Ok(InvoiceConversion.ToDTOs(list));
         }
 
+        // The VAT rate, so the booking page can show it before an invoice exists.
+        [HttpGet("tax-rate")]
+        public ActionResult<TaxRateDTO> GetTaxRate() => Ok(new TaxRateDTO(invoiceService.GetTaxRate()));
+
+        // Admin: the bill for an order (its invoice if it has one, otherwise the one it would get).
+        [HttpGet("preview/{orderId:int}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult<InvoiceDTO>> Preview(int orderId)
+        {
+            var (invoice, error) = await invoiceService.PreviewAsync(
+                orderId, CallerId, IsAdmin, Request.Headers.Authorization.ToString());
+            return invoice is null
+                ? NotFound(new Response(false, error ?? "The bill could not be made."))
+                : Ok(InvoiceConversion.ToDTO(invoice));
+        }
+
         [HttpGet("{id:int}")]
         public async Task<ActionResult<InvoiceDTO>> GetInvoice(int id)
         {
@@ -73,12 +89,28 @@ namespace InvoiceApi.Presentation.Controllers
             return response.Flag ? Ok(response) : BadRequest(response);
         }
 
+        // Admin: the customer paid. Makes the invoice if the order has none, closes the order
+        // (Awaiting payment -> Paid) and marks the invoice paid, all in one call.
+        [HttpPost("pay-order/{orderId:int}")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult<Response>> PayOrder(int orderId, PayOrderRequestDTO request)
+        {
+            var response = await invoiceService.PayOrderAsync(
+                orderId, request.Method, Request.Headers.Authorization.ToString());
+            return response.Flag ? Ok(response) : BadRequest(response);
+        }
+
         [HttpPut("{id:int}/status")]
         [Authorize(Roles = "Admin")]
         public async Task<ActionResult<Response>> UpdateStatus(int id, UpdateInvoiceStatusDTO dto)
         {
             if (!Enum.TryParse<InvoiceStatus>(dto.Status, ignoreCase: true, out var status))
                 return BadRequest(new Response(false, "Status must be Issued, Paid or Void."));
+
+            // Paid goes through "pay-order", which closes the order as well. Setting it here would
+            // leave the order at "Awaiting payment".
+            if (status == InvoiceStatus.Paid)
+                return BadRequest(new Response(false, "Take the payment from the Counter or the Invoices page, so the order is closed too."));
 
             var invoice = await invoices.FindByIdAsync(id);
             if (invoice is null) return NotFound();

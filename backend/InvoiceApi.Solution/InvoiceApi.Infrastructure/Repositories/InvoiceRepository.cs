@@ -73,7 +73,7 @@ namespace InvoiceApi.Infrastructure.Repositories
         {
             try
             {
-                var invoice = await context.Invoices.FindAsync(id);
+                var invoice = await context.Invoices.Include(i => i.Lines).FirstOrDefaultAsync(i => i.Id == id);
                 return invoice is not null ? invoice : null!;
             }
             catch (Exception ex)
@@ -87,7 +87,7 @@ namespace InvoiceApi.Infrastructure.Repositories
         {
             try
             {
-                return await context.Invoices.AsNoTracking()
+                return await context.Invoices.Include(i => i.Lines).AsNoTracking()
                     .OrderByDescending(i => i.IssuedAt)
                     .ToListAsync();
             }
@@ -102,7 +102,7 @@ namespace InvoiceApi.Infrastructure.Repositories
         {
             try
             {
-                var invoice = await context.Invoices.AsNoTracking().Where(predicate).FirstOrDefaultAsync();
+                var invoice = await context.Invoices.Include(i => i.Lines).AsNoTracking().Where(predicate).FirstOrDefaultAsync();
                 return invoice is not null ? invoice : null!;
             }
             catch (Exception ex)
@@ -116,7 +116,7 @@ namespace InvoiceApi.Infrastructure.Repositories
         {
             try
             {
-                return await context.Invoices.AsNoTracking()
+                return await context.Invoices.Include(i => i.Lines).AsNoTracking()
                     .Where(predicate)
                     .OrderByDescending(i => i.IssuedAt)
                     .ToListAsync();

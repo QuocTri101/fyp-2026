@@ -33,8 +33,6 @@ namespace OrderApi.Presentation.Controllers
             if (!orders.Any())
                 return NotFound("No orders found.");
             var (_, list) = OrderConversion.FromEntity(null, orders);
-            if (!list!.Any())
-                return NotFound();
             return Ok(IsAdmin ? list : list!.Select(o => o with { PickupCode = null }).ToList());
         }
 
@@ -47,8 +45,8 @@ namespace OrderApi.Presentation.Controllers
             if (!CanAccess(order.ClientId))
                 return Forbid();
 
-            var (_orderDTO, _) = OrderConversion.FromEntity(order, null);
-            return Ok(order);
+            var (orderDto, _) = OrderConversion.FromEntity(order, null);
+            return Ok(orderDto);
         }
 
         [HttpGet("client/{clientId:int}")]
@@ -93,7 +91,10 @@ namespace OrderApi.Presentation.Controllers
             //Convert to entity
             var getEntity = OrderConversion.ToEntity(orderDTO);
             var response = await orderInterface.CreateAsync(getEntity);
-            return response.Flag ? Ok(response) : BadRequest(response);
+            // getEntity.Id is filled in by the save, so the browser can open the new order right away.
+            return response.Flag
+                ? Ok(new OrderPlacedDTO(true, response.Message, getEntity.Id))
+                : BadRequest(response);
         }
 
         [HttpPut]
@@ -114,19 +115,18 @@ namespace OrderApi.Presentation.Controllers
             return response.Flag ? Ok(response) : BadRequest(response);
         }
 
-        [HttpDelete]
-        public async Task<ActionResult<Response>> DeleteOrder(OrderDTO orderDTO)
+        [HttpDelete("{id:int}")]
+        public async Task<ActionResult<Response>> DeleteOrder(int id)
         {
-            var existing = await orderInterface.FindByIdAsync(orderDTO.Id);
+            var existing = await orderInterface.FindByIdAsync(id);
             if (existing is null)
                 return NotFound(new Response(false, "Order is not found"));
             if (!CanAccess(existing.ClientId))
                 return Forbid();
-            //Convert DTO to entity
-            var order = OrderConversion.ToEntity(orderDTO);
-            var response = await orderInterface.DeleteAsync(order);
+            var response = await orderInterface.DeleteAsync(existing);
             return response.Flag ? Ok(response) : BadRequest(response);
         }
+
         // Technician (or admin) scans the QR code when the customer arrives.
         [HttpPost("start")]
         [Authorize(Roles = StaffRoles)]
@@ -162,6 +162,16 @@ namespace OrderApi.Presentation.Controllers
                 return BadRequest(ModelState);
 
             var response = await orderInterface.RedeemAsync(request.Code);
+            return response.Flag ? Ok(response) : BadRequest(response);
+        }
+
+        // Admin only: the same, but by order number. The Counter, Jobs and Invoices pages use this.
+        // (InvoiceApi calls it too, so that an order and its invoice are closed together.)
+        [HttpPost("{id:int}/pay")]
+        [Authorize(Roles = "Admin")]
+        public async Task<ActionResult<Response>> Pay(int id)
+        {
+            var response = await orderInterface.PayAsync(id);
             return response.Flag ? Ok(response) : BadRequest(response);
         }
     }

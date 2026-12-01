@@ -18,11 +18,18 @@ namespace NotificationApi.Application.Templates
         public static string FormatCode(string code) =>
             code.Length == 8 ? $"{code[..4]}-{code[4..]}" : code;
 
+        /// <summary>One row of the order email: the service name, how many, and its price.</summary>
+        public record OrderLine(string Name, int Quantity, decimal UnitPrice);
+
         public static EmailMessage OrderConfirmation(
-            string company, RemoteUser customer, RemoteOrder order, RemoteProduct product, byte[] qrPng)
+            string company, RemoteUser customer, RemoteOrder order, IReadOnlyList<OrderLine> lines, byte[] qrPng)
         {
             var code = FormatCode(order.PickupCode!);
-            var total = product.Price * order.PurchaseQuantity;
+            var total = lines.Sum(l => l.UnitPrice * l.Quantity);
+
+            var htmlRows = string.Concat(lines.Select(l =>
+                $"""<tr><td style="padding:6px 0">{Enc(l.Name)} <span style="color:#566673">x {l.Quantity}</span></td><td style="text-align:right">{Money(l.UnitPrice * l.Quantity)}</td></tr>"""));
+            var textRows = string.Join("\n", lines.Select(l => $"- {l.Name} x {l.Quantity}: {Money(l.UnitPrice * l.Quantity)}"));
 
             var html = $"""
                 <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:auto;color:#14202B">
@@ -32,9 +39,8 @@ namespace NotificationApi.Application.Templates
                     <p>Your order is confirmed. Show the QR code below to our staff to receive your service.</p>
                     <table style="width:100%;border-collapse:collapse;margin:16px 0">
                       <tr><td style="padding:6px 0;color:#566673">Order</td><td style="text-align:right"><b>#{order.Id:D4}</b></td></tr>
-                      <tr><td style="padding:6px 0;color:#566673">Service</td><td style="text-align:right">{Enc(product.Name)}</td></tr>
-                      <tr><td style="padding:6px 0;color:#566673">Quantity</td><td style="text-align:right">{order.PurchaseQuantity}</td></tr>
-                      <tr><td style="padding:6px 0;color:#566673">Total</td><td style="text-align:right"><b>{Money(total)}</b></td></tr>
+                      {htmlRows}
+                      <tr><td style="padding:6px 0;color:#566673;border-top:1px solid #D3DBE0">Total (before VAT)</td><td style="text-align:right;border-top:1px solid #D3DBE0"><b>{Money(total)}</b></td></tr>
                       <tr><td style="padding:6px 0;color:#566673">Ordered on</td><td style="text-align:right">{order.OrderDate:yyyy-MM-dd HH:mm} UTC</td></tr>
                     </table>
                     <div style="text-align:center;margin:24px 0">
@@ -51,8 +57,8 @@ namespace NotificationApi.Application.Templates
                 Hello {customer.Name},
 
                 Your order #{order.Id:D4} is confirmed.
-                Service: {product.Name} x {order.PurchaseQuantity}
-                Total: {Money(total)}
+                {textRows}
+                Total (before VAT): {Money(total)}
 
                 Your pickup code: {code}
                 Show it to our staff to receive your service. It works once, so please do not share it.

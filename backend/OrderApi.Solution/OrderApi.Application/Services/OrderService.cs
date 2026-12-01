@@ -1,5 +1,4 @@
-﻿using Microsoft.Identity.Client;
-using OrderApi.Application.DTOs;
+﻿using OrderApi.Application.DTOs;
 using OrderApi.Application.DTOs.Conversions;
 using OrderApi.Application.Interfaces;
 using Polly;
@@ -27,7 +26,7 @@ namespace OrderApi.Application.Services
         {
             //Call User Api using Http Client
             //Redirect this call to the API gateway, not response to outsider
-            var getUser = await httpClient.GetAsync($"/api/authenticatiom/{userId}");
+            var getUser = await httpClient.GetAsync($"/api/auth/{userId}");
             if (!getUser.IsSuccessStatusCode)
                 return null!;
             var product = await getUser.Content.ReadFromJsonAsync<AppUserDTO>();
@@ -38,29 +37,37 @@ namespace OrderApi.Application.Services
         {
             //Prepare Order
             var order = await orderInterface.FindByIdAsync(orderId);
-            if (order is null || order!.Id <=0)
+            if (order is null || order!.Id <= 0)
                 return null!;
             //Get Retry pipeline
             var retryPipeline = resiliencePipeline.GetPipeline("my-retry-pipeline");
 
-            //Prepare Product
-            var productDTO = await retryPipeline.ExecuteAsync(async token => await GetProduct(order.ProductId));
-
             //Prepare Client
             var appUserDTO = await retryPipeline.ExecuteAsync(async token => await GetUser(order.ClientId));
+            if (appUserDTO is null)
+                return null!;
+
+            //Prepare one line per service on the order
+            var lines = new List<OrderLineDetailsDTO>();
+            foreach (var item in order.Items)
+            {
+                var productDTO = await retryPipeline.ExecuteAsync(async token => await GetProduct(item.ProductId));
+                if (productDTO is null)
+                    continue;
+                lines.Add(new OrderLineDetailsDTO(
+                    productDTO.Id, productDTO.Name, item.Quantity, productDTO.Price, productDTO.Price * item.Quantity));
+            }
+
             //Populate Order Details
             return new OrderDetailsDTO(
                 order.Id,
-                productDTO.Id,
                 appUserDTO.Id,
                 appUserDTO.Name,
                 appUserDTO.Email,
                 appUserDTO.Address,
                 appUserDTO.PhoneNumber,
-                productDTO.Name,
-                order.PurchaseQuantity,
-                productDTO.Price,
-                productDTO.Quantity * order.PurchaseQuantity,
+                lines,
+                lines.Sum(l => l.LineTotal),
                 order.OrderDate
             );
         }

@@ -15,17 +15,22 @@ namespace OrderApi.Infrastructure.Repositories
         {
             try
             {
+                if (entity.Items.Count == 0)
+                    return new Response(false, "Add at least one service to the order");
+
                 entity.OrderDate = DateTime.UtcNow;
                 entity.Status = OrderStatus.Confirmed;
                 entity.RedeemedAt = null;
+                entity.TechnicianId = null;
                 entity.PickupCode = await NewUniqueCodeAsync();
 
+                // The items are saved with the order in one go. After this, entity.Id is filled in.
                 var order = context.Orders.Add(entity).Entity;
                 await context.SaveChangesAsync();
-                return order.Id>0? new Response(true, "Order placed successfully") : 
-                    new Response(false, "Error could occured while placing order"); 
+                return order.Id > 0 ? new Response(true, "Order placed successfully") :
+                    new Response(false, "Error could occured while placing order");
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
                 // Log origin exception
                 LogException.LogExceptions(ex);
@@ -42,10 +47,10 @@ namespace OrderApi.Infrastructure.Repositories
                 var order = await FindByIdAsync(entity.Id);
                 if (order is null)
                     return new Response(false, $"Order {entity.Id} is not found");
-                if (order.Status == OrderStatus.Confirmed)
-                    return new Response(false, "This order was already redeemed and cannot be cancelled");
+                if (order.Status != OrderStatus.Confirmed)
+                    return new Response(false, $"This order is already {Describe(order.Status)} and cannot be cancelled");
 
-                context.Orders.Remove(order);
+                context.Orders.Remove(order);   // its items go with it
                 await context.SaveChangesAsync();
                 return new Response(true, "Order deleted successfully");
             }
@@ -69,7 +74,7 @@ namespace OrderApi.Infrastructure.Repositories
         {
             try
             {
-                var order = await context.Orders!.FindAsync(id);
+                var order = await context.Orders.Include(o => o.Items).FirstOrDefaultAsync(o => o.Id == id);
                 return order is not null ? order : null!;
             }
             catch (Exception ex)
@@ -85,7 +90,7 @@ namespace OrderApi.Infrastructure.Repositories
         {
             try
             {
-                var orders = await context.Orders.AsNoTracking().ToListAsync();
+                var orders = await context.Orders.Include(o => o.Items).AsNoTracking().ToListAsync();
                 return orders is not null ? orders : null!;
             }
             catch (Exception ex)
@@ -101,7 +106,7 @@ namespace OrderApi.Infrastructure.Repositories
         {
             try
             {
-                var order = await context.Orders.Where(predicate).FirstOrDefaultAsync();
+                var order = await context.Orders.Include(o => o.Items).Where(predicate).FirstOrDefaultAsync();
                 return order is not null ? order : null!;
             }
             catch (Exception ex)
@@ -117,7 +122,7 @@ namespace OrderApi.Infrastructure.Repositories
         {
             try
             {
-                var orders = await context.Orders.Where(predicate).ToListAsync();
+                var orders = await context.Orders.Include(o => o.Items).Where(predicate).ToListAsync();
                 return orders is not null ? orders : null!;
             }
             catch (Exception ex)
@@ -134,15 +139,20 @@ namespace OrderApi.Infrastructure.Repositories
             try
             {
                 var order = await FindByIdAsync(entity.Id);
-                if(order is null)
+                if (order is null)
                     return new Response(false, "Order is not found");
-                if (order.Status == OrderStatus.Confirmed)
-                    return new Response(false, $"This order was already {Describe(order.Status)} and cannot be changed");
+                if (order.Status != OrderStatus.Confirmed)
+                    return new Response(false, $"This order is already {Describe(order.Status)} and cannot be changed");
+                if (entity.Items.Count == 0)
+                    return new Response(false, "Add at least one service to the order");
 
-                // Change only what a customer may edit. The code, status and owner stay as they are.
-                // (Replacing the whole row would erase the PickupCode, because the DTO does not carry it.)
-                order.ProductId = entity.ProductId;
-                order.PurchaseQuantity = entity.PurchaseQuantity;
+                // Change only what a customer may edit: the list of services. The code, status and
+                // owner stay as they are (the DTO does not carry them).
+                var old = order.Items.ToList();
+                order.Items.Clear();
+                context.OrderItems.RemoveRange(old);
+                foreach (var item in entity.Items)
+                    order.Items.Add(new OrderItem { ProductId = item.ProductId, Quantity = item.Quantity });
 
                 // Orders placed before QR codes existed get their code the first time they are saved.
                 order.PickupCode ??= await NewUniqueCodeAsync();
@@ -155,7 +165,7 @@ namespace OrderApi.Infrastructure.Repositories
                 LogException.LogExceptions(ex);
 
                 //Display scary free message to client
-                return new Response(false, "Error could occured while deleting order");
+                return new Response(false, "Error could occured while updating order");
             }
         }
         // The job starts when a technician scans the customer's QR code.
@@ -190,6 +200,35 @@ namespace OrderApi.Infrastructure.Repositories
         // The admin takes the payment and closes the order. Only a finished job can be redeemed.
         public Task<Response> RedeemAsync(string code) =>
             MoveAsync(code, OrderStatus.Done, OrderStatus.Redeemed, null, "Payment taken, order closed");
+
+        // The same, but found by order number. This is what the "Take payment" buttons use.
+        public async Task<Response> PayAsync(int orderId)
+        {
+            try
+            {
+                var now = DateTime.UtcNow;
+                var changed = await context.Orders
+                    .Where(o => o.Id == orderId && o.Status == OrderStatus.Done)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(o => o.Status, OrderStatus.Redeemed)
+                        .SetProperty(o => o.RedeemedAt, now));
+                if (changed == 1)
+                    return new Response(true, "Payment taken, order closed");
+
+                var existing = await context.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.Id == orderId);
+                return existing is null
+                    ? new Response(false, "Order is not found")
+                    : new Response(false, $"This order is {Describe(existing.Status)}, so it cannot be paid now");
+            }
+            catch (Exception ex)
+            {
+                LogException.LogExceptions(ex);
+                return new Response(false, "Error occured while closing the order");
+            }
+        }
+
+        // One atomic UPDATE ... WHERE Status = <from>. If two people scan the same code at the same
+        // moment only one of them changes a row, so a step can never happen twice.
         private async Task<Response> MoveAsync(
             string code, OrderStatus from, OrderStatus to, int? technicianId, string success)
         {
@@ -213,7 +252,7 @@ namespace OrderApi.Infrastructure.Repositories
                 if (changed == 1)
                     return new Response(true, success);
 
-                // Nothing changed: either the code does not exist or it was used before.
+                // Nothing changed: either the code does not exist or the order is at another step.
                 var existing = await context.Orders.AsNoTracking().FirstOrDefaultAsync(o => o.PickupCode == code);
                 return existing is null
                     ? new Response(false, "No order has this code")
@@ -223,7 +262,7 @@ namespace OrderApi.Infrastructure.Repositories
             catch (Exception ex)
             {
                 LogException.LogExceptions(ex);
-                return new Response(false, "Error occured while redeeming the order");
+                return new Response(false, "Error occured while updating the order");
             }
         }
         private static string Describe(OrderStatus status) => status switch
@@ -233,7 +272,7 @@ namespace OrderApi.Infrastructure.Repositories
             OrderStatus.Done => "finished and waiting for payment",
             _ => "paid and closed"
         };
-        ///Random code that no other order has. A clash is very unlikely, so a few tries is plenty.
+        //Random code that no other order has. A clash is very unlikely, so a few tries is plenty.
         private async Task<string> NewUniqueCodeAsync()
         {
             for (var attempt = 0; attempt < 5; attempt++)

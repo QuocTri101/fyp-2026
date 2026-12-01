@@ -40,12 +40,6 @@ namespace OrderApi.Infrastructure.Data.Migrations
                         .HasMaxLength(12)
                         .HasColumnType("nvarchar(12)");
 
-                    b.Property<int>("ProductId")
-                        .HasColumnType("int");
-
-                    b.Property<int>("PurchaseQuantity")
-                        .HasColumnType("int");
-
                     b.Property<DateTime?>("RedeemedAt")
                         .HasColumnType("datetime2");
 
@@ -66,6 +60,44 @@ namespace OrderApi.Infrastructure.Data.Migrations
                         .HasFilter("[PickupCode] IS NOT NULL");
 
                     b.ToTable("Orders");
+                });
+
+            modelBuilder.Entity("OrderApi.Domain.Entities.OrderItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("OrderId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.ToTable("OrderItems");
+                });
+
+            modelBuilder.Entity("OrderApi.Domain.Entities.OrderItem", b =>
+                {
+                    b.HasOne("OrderApi.Domain.Entities.Order", null)
+                        .WithMany("Items")
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("OrderApi.Domain.Entities.Order", b =>
+                {
+                    b.Navigation("Items");
                 });
 #pragma warning restore 612, 618
         }

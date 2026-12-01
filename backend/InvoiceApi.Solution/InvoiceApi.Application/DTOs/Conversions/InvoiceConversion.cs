@@ -12,16 +12,18 @@ namespace InvoiceApi.Application.DTOs.Conversions
             i.CustomerName,
             i.CustomerEmail,
             i.CustomerAddress,
-            i.ServiceName,
-            i.UnitPrice,
-            i.Quantity,
+            i.Lines.OrderBy(l => l.Id)
+                   .Select(l => new InvoiceLineDTO(l.ProductId, l.ServiceName, l.UnitPrice, l.Quantity, l.LineTotal))
+                   .ToList(),
             i.Subtotal,
             i.TaxRate,
             i.TaxAmount,
             i.Total,
             i.IssuedAt,
             i.Status.ToString(),
-            i.PickupCode);
+            i.PickupCode,
+            i.PaidAt,
+            i.PaymentMethod);
 
         public static IEnumerable<InvoiceDTO> ToDTOs(IEnumerable<Invoice> invoices) =>
             invoices.Select(ToDTO);

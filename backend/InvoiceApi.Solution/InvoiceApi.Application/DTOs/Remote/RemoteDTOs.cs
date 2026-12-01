@@ -6,8 +6,11 @@ namespace InvoiceApi.Application.DTOs.Remote
     // Only the fields the invoice needs are listed; extra JSON properties are ignored.
 
     // GET /api/orders/{id} (OrderApi)
-    public record RemoteOrder(int Id, int ProductId, int ClientId, int PurchaseQuantity, DateTime OrderDate,
-                          string? PickupCode = null);
+    public record RemoteOrderItem(int ProductId, int Quantity);
+
+    public record RemoteOrder(int Id, int ClientId, DateTime OrderDate, List<RemoteOrderItem> Items,
+                              string? PickupCode = null, string? Status = null);
+
 
     // GET /api/products/{id} (ProductApi)
     public record RemoteProduct(int Id, string Name, int Quantity, decimal Price);

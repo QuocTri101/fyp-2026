@@ -1,23 +1,26 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ordersApi } from '../api/orders'
 import type { Order } from '../api/orders'
-import type { Service } from '../api/services'
 import Alert from '../components/Alert'
 import Button from '../components/Button'
 import PageHeader from '../components/PageHeader'
 import StatusBadge from '../components/StatusBadge'
 import { useAuth } from '../features/auth/AuthContext'
 import { Roles, hasRole } from '../features/auth/roles'
+import OrderItemsList from '../features/orders/OrderItemsList'
+import CheckoutDialog from '../features/payments/CheckoutDialog'
 import ServiceThumb from '../features/services/ServiceThumb'
 import { useServices } from '../features/services/useServices'
-import { formatDateTime, formatOrderNo, normalizeCode } from '../lib/format'
+import { formatDateTime, formatOrderNo, formatPrice, normalizeCode } from '../lib/format'
+import { orderLines, orderTitle, orderTotal, toServiceMap } from '../lib/orders'
+import type { ServiceMap } from '../lib/orders'
 
 const REFRESH_MS = 30_000
 
 /**
  * The technician's screen. Scan the customer's QR code to start a job, then mark it finished when
- * the car is done. Payment is not here: the admin takes it at the counter.
+ * the car is done. Only an admin can take the payment (here, on the Counter or on the Invoices page).
  */
 export default function JobsPage() {
   const { user } = useAuth()
@@ -32,9 +35,9 @@ export default function JobsPage() {
   const [busyId, setBusyId] = useState<number | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [paying, setPaying] = useState<number | null>(null)
 
-  const serviceOf = (id: number) => services.find((s) => s.id === id)
-  const nameOf = (o: Order) => serviceOf(o.productId)?.name ?? `Service ${o.productId}`
+  const byId = useMemo(() => toServiceMap(services), [services])
   const isMine = (o: Order) => !!user && o.technicianId === user.id
   const canFinish = (o: Order) => isAdmin || isMine(o)
 
@@ -147,13 +150,7 @@ export default function JobsPage() {
                 <span className="plate">{formatOrderNo(scanned.id)}</span>
                 <StatusBadge status={scanned.status} />
               </div>
-              <div className="flex items-center gap-3">
-                <ServiceThumb service={serviceOf(scanned.productId)} name={nameOf(scanned)} />
-                <div>
-                  <p className="font-display text-3xl font-semibold leading-tight">{nameOf(scanned)}</p>
-                  <p className="text-steel">Quantity {scanned.purchaseQuantity}</p>
-                </div>
-              </div>
+              <OrderItemsList order={scanned} byId={byId} />
 
               {scanned.status === 'Confirmed' && (
                 <Button className="w-full" disabled={busyId === scanned.id} onClick={() => start(scanned)}>
@@ -170,11 +167,16 @@ export default function JobsPage() {
                     Another technician (#{scanned.technicianId}) started this job. Only they can finish it.
                   </p>
                 ))}
-              {scanned.status === 'Done' && (
-                <p className="rounded-lg bg-chrome px-4 py-3 text-sm">
-                  The work is finished. Send the customer to the counter to pay.
-                </p>
-              )}
+              {scanned.status === 'Done' &&
+                (isAdmin ? (
+                  <Button className="w-full" onClick={() => setPaying(scanned.id)}>
+                    Take payment of {formatPrice(orderTotal(scanned, byId))} + VAT
+                  </Button>
+                ) : (
+                  <p className="rounded-lg bg-chrome px-4 py-3 text-sm">
+                    The work is finished. Send the customer to the counter to pay.
+                  </p>
+                ))}
               {scanned.status === 'Redeemed' && (
                 <p className="rounded-lg bg-bad/5 px-4 py-3 text-sm font-semibold text-bad">
                   This order is already paid and closed. Do not start it again.
@@ -189,7 +191,7 @@ export default function JobsPage() {
         <div className="mt-8 h-40 animate-pulse rounded-xl bg-chrome" />
       ) : (
         <div className="mt-10 grid gap-8 lg:grid-cols-3">
-          <JobList title="In service" empty="No job is being worked on." orders={inService} serviceOf={serviceOf}>
+          <JobList title="In service" empty="No job is being worked on." orders={inService} byId={byId}>
             {(o) => (
               <>
                 <p className="text-sm text-steel">{isMine(o) ? 'Your job' : `Technician #${o.technicianId}`}</p>
@@ -207,16 +209,38 @@ export default function JobsPage() {
             empty="Nobody is booked right now."
             orders={booked.slice(0, 15)}
             extra={booked.length - 15}
-            serviceOf={serviceOf}
+            byId={byId}
           >
             {() => <p className="text-sm text-steel">Waiting for the customer</p>}
           </JobList>
 
-          <JobList title="Waiting for payment" empty="No finished job is waiting." orders={awaiting} serviceOf={serviceOf}>
-            {() => <p className="text-sm text-steel">Customer pays at the counter</p>}
+          <JobList title="Waiting for payment" empty="No finished job is waiting." orders={awaiting} byId={byId}>
+            {(o) =>
+              isAdmin ? (
+                <>
+                  <p className="text-sm font-semibold tabular-nums">{formatPrice(orderTotal(o, byId))}</p>
+                  <Button size="sm" onClick={() => setPaying(o.id)}>
+                    Take payment
+                  </Button>
+                </>
+              ) : (
+                <p className="text-sm text-steel">Customer pays at the counter</p>
+              )
+            }
           </JobList>
         </div>
       )}
+
+      <CheckoutDialog
+        orderId={paying}
+        services={services}
+        onClose={() => setPaying(null)}
+        onPaid={async (message) => {
+          setNotice(message)
+          await load()
+          if (scanned?.pickupCode) setScanned(await ordersApi.findByCode(scanned.pickupCode))
+        }}
+      />
     </>
   )
 }
@@ -226,11 +250,11 @@ interface JobListProps {
   empty: string
   orders: Order[]
   extra?: number
-  serviceOf: (productId: number) => Service | undefined
+  byId: ServiceMap
   children: (order: Order) => ReactNode
 }
 
-function JobList({ title, empty, orders, extra = 0, serviceOf, children }: JobListProps) {
+function JobList({ title, empty, orders, extra = 0, byId, children }: JobListProps) {
   return (
     <section aria-label={title}>
       <h2 className="mb-3 font-display text-2xl">
@@ -240,25 +264,22 @@ function JobList({ title, empty, orders, extra = 0, serviceOf, children }: JobLi
         <p className="rounded-xl border border-dashed border-line p-5 text-sm text-steel">{empty}</p>
       ) : (
         <ul className="space-y-3">
-          {orders.map((o) => {
-            const service = serviceOf(o.productId)
-            const name = service?.name ?? `Service ${o.productId}`
-            return (
-              <li key={o.id} className="rounded-xl border border-line bg-white p-4">
-                <div className="flex items-center gap-3">
-                  <ServiceThumb service={service} name={name} />
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold">{name}</p>
-                    <p className="text-sm text-steel">
-                      <span className="plate">{formatOrderNo(o.id)}</span> · Qty {o.purchaseQuantity}
-                    </p>
-                  </div>
+          {orders.map((o) => (
+            <li key={o.id} className="rounded-xl border border-line bg-white p-4">
+              <div className="flex items-center gap-3">
+                <ServiceThumb service={byId.get(o.items[0]?.productId)} name={orderTitle(o, byId)} />
+                <div className="min-w-0">
+                  <p className="truncate font-semibold">{orderTitle(o, byId)}</p>
+                  <p className="text-sm text-steel">
+                    <span className="plate">{formatOrderNo(o.id)}</span>
+                  </p>
                 </div>
-                <p className="mt-2 text-xs text-steel">Booked {formatDateTime(o.orderDate)}</p>
-                <div className="mt-3 flex items-center justify-between gap-3">{children(o)}</div>
-              </li>
-            )
-          })}
+              </div>
+              {o.items.length > 0 && <p className="mt-2 text-sm text-steel">{orderLines(o, byId)}</p>}
+              <p className="mt-1 text-xs text-steel">Booked {formatDateTime(o.orderDate)}</p>
+              <div className="mt-3 flex items-center justify-between gap-3">{children(o)}</div>
+            </li>
+          ))}
           {extra > 0 && <li className="text-sm text-steel">And {extra} more booked.</li>}
         </ul>
       )}

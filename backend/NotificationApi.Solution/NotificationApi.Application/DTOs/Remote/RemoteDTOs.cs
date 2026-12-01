@@ -4,7 +4,9 @@ namespace NotificationApi.Application.DTOs.Remote
     // Only the fields the emails need are listed; extra JSON properties are ignored.
 
     // GET /api/orders/{id} (OrderApi)
-    public record RemoteOrder(int Id, int ProductId, int ClientId, int PurchaseQuantity, DateTime OrderDate,
+    public record RemoteOrderItem(int ProductId, int Quantity);
+
+    public record RemoteOrder(int Id, int ClientId, DateTime OrderDate, List<RemoteOrderItem> Items,
                               string? PickupCode = null);
 
     // GET /api/products/{id} (ProductApi)

@@ -4,24 +4,29 @@ namespace OrderApi.Application.DTOs.Conversions
 {
     public static class OrderConversion
     {
-        public static Order ToEntity(OrderDTO order) => new ()
+        public static Order ToEntity(OrderDTO order) => new()
         {
             Id = order.Id,
             ClientId = order.ClientId,
-            ProductId = order.ProductId,
             OrderDate = order.OrderDate,
-            PurchaseQuantity = order.PurchaseQuantity
+            Items = MergeItems(order.Items)
         };
+
+        /// <summary>Two rows for the same service become one row with the quantities added.</summary>
+        public static List<OrderItem> MergeItems(IEnumerable<OrderItemDTO> items) =>
+            items.GroupBy(i => i.ProductId)
+                 .Select(g => new OrderItem { ProductId = g.Key, Quantity = g.Sum(i => i.Quantity) })
+                 .ToList();
 
         private static OrderDTO ToDto(Order o) => new(
             o.Id,
-            o.ProductId,
             o.ClientId,
-            o.PurchaseQuantity,
             o.OrderDate,
+            o.Items.OrderBy(i => i.Id).Select(i => new OrderItemDTO(i.ProductId, i.Quantity)).ToList(),
             o.PickupCode,
             o.Status.ToString(),
-            o.RedeemedAt);
+            o.RedeemedAt,
+            o.TechnicianId);
 
         public static (OrderDTO?, IEnumerable<OrderDTO>?) FromEntity(Order? order, IEnumerable<Order>? orders)
         {

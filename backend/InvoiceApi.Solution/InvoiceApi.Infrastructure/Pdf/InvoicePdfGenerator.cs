@@ -1,16 +1,17 @@
 using InvoiceApi.Application.Interfaces;
 using InvoiceApi.Domain.Entities;
 using Microsoft.Extensions.Configuration;
-using QRCoder;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using QRCoder;
 using System.Globalization;
 
 namespace InvoiceApi.Infrastructure.Pdf
 {
     public class InvoicePdfGenerator(IConfiguration config) : IInvoicePdfGenerator
     {
+        // Vietnamese dong has no decimals: 150.000 VND. (The text "VND" is used because the PDF font may lack the dong sign.)
         private static string Vnd(decimal value) => value.ToString("N0", new CultureInfo("vi-VN")) + " VND";
 
         static InvoicePdfGenerator()
@@ -44,6 +45,9 @@ namespace InvoiceApi.Infrastructure.Pdf
                             col.Item().Text($"Date: {invoice.IssuedAt:yyyy-MM-dd}");
                             col.Item().Text($"Order: #{invoice.OrderId}");
                             col.Item().Text($"Status: {invoice.Status}");
+                            if (invoice.PaidAt is not null)
+                                col.Item().Text($"Paid on {invoice.PaidAt:yyyy-MM-dd}" +
+                                                (string.IsNullOrEmpty(invoice.PaymentMethod) ? "" : $" ({invoice.PaymentMethod})"));
                         });
                     });
 
@@ -77,10 +81,13 @@ namespace InvoiceApi.Infrastructure.Pdf
                                 h.Cell().Element(HeaderCell).AlignRight().Text("Amount");
                             });
 
-                            table.Cell().Element(BodyCell).Text(invoice.ServiceName);
-                            table.Cell().Element(BodyCell).AlignRight().Text(invoice.Quantity.ToString());
-                            table.Cell().Element(BodyCell).AlignRight().Text($"{Vnd(invoice.UnitPrice)}");
-                            table.Cell().Element(BodyCell).AlignRight().Text($"{Vnd(invoice.Subtotal)}");
+                            foreach (var line in invoice.Lines.OrderBy(l => l.Id))
+                            {
+                                table.Cell().Element(BodyCell).Text(line.ServiceName);
+                                table.Cell().Element(BodyCell).AlignRight().Text(line.Quantity.ToString());
+                                table.Cell().Element(BodyCell).AlignRight().Text(Vnd(line.UnitPrice));
+                                table.Cell().Element(BodyCell).AlignRight().Text(Vnd(line.LineTotal));
+                            }
                         });
 
                         col.Item().AlignRight().Column(c =>

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { invoicesApi } from '../api/invoices'
 import { notificationsApi } from '../api/notifications'
 import { ordersApi } from '../api/orders'
@@ -13,38 +13,53 @@ import Stat from '../components/Stat'
 import StatusBadge from '../components/StatusBadge'
 import OrderForm from '../features/orders/OrderForm'
 import PickupCodeDialog from '../features/orders/PickupCodeDialog'
+import CheckoutDialog from '../features/payments/CheckoutDialog'
 import { useOrders } from '../features/orders/useOrders'
 import { useInvoices } from '../features/invoices/useInvoices'
 import ServiceThumb from '../features/services/ServiceThumb'
 import { useServices } from '../features/services/useServices'
 import { formatDateTime, formatOrderNo, formatPrice } from '../lib/format'
+import { orderLines, orderTitle, orderTotal, toServiceMap } from '../lib/orders'
 
 export default function OrdersPage() {
   const { orders, loading, error, reload, isAdmin } = useOrders()
   const { services } = useServices()
   const { invoices, reload: reloadInvoices } = useInvoices()
   const location = useLocation()
+  const navigate = useNavigate()
+  const state = location.state as { notice?: string; openCode?: number | null } | null
 
-  const [notice, setNotice] = useState<string | null>((location.state as { notice?: string } | null)?.notice ?? null)
+  const [notice, setNotice] = useState<string | null>(state?.notice ?? null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [editing, setEditing] = useState<Order | null>(null)
   const [deleting, setDeleting] = useState<Order | null>(null)
   const [showCode, setShowCode] = useState<Order | null>(null)
+  const [paying, setPaying] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [invoicingId, setInvoicingId] = useState<number | null>(null)
 
-  const byId = useMemo(() => new Map(services.map((s) => [s.id, s])), [services])
+  const byId = useMemo(() => toServiceMap(services), [services])
   const invoiceByOrder = useMemo(() => new Map(invoices.map((i) => [i.orderId, i])), [invoices])
-  const totalOf = (o: Order) => (byId.get(o.productId)?.price ?? 0) * o.purchaseQuantity
-  const nameOf = (o: Order) => byId.get(o.productId)?.name ?? `Service ${o.productId}`
   const sorted = useMemo(() => [...orders].sort((a, b) => b.orderDate.localeCompare(a.orderDate)), [orders])
-  const grandTotal = orders.reduce((sum, o) => sum + totalOf(o), 0)
+  const grandTotal = orders.reduce((sum, o) => sum + orderTotal(o, byId), 0)
+
+  // Right after booking, the new order's QR code opens by itself. This runs once, then the
+  // navigation state is cleared so a refresh does not open it again.
+  const openedCode = useRef(false)
+  useEffect(() => {
+    if (openedCode.current || !state?.openCode || loading) return
+    const fresh = orders.find((o) => o.id === state.openCode)
+    if (!fresh) return
+    openedCode.current = true
+    setShowCode(fresh)
+    navigate(location.pathname, { replace: true, state: null })
+  }, [orders, loading, state, navigate, location.pathname])
 
   async function handleUpdate(input: OrderInput) {
     if (!editing) return
-    await ordersApi.update({ ...editing, ...input })
+    await ordersApi.update(editing, input)
     setEditing(null)
-    setNotice('Order updated.')
+    setNotice('Booking updated.')
     await reload()
   }
 
@@ -56,7 +71,7 @@ export default function OrdersPage() {
     try {
       await ordersApi.remove(deleting)
       setDeleting(null)
-      setNotice('Order cancelled.')
+      setNotice('Booking cancelled.')
       await reload()
     } catch (err) {
       setDeleting(null)
@@ -84,10 +99,10 @@ export default function OrdersPage() {
     <>
       <PageHeader
         title={isAdmin ? 'All orders' : 'My orders'}
-        description={isAdmin ? 'Every customer order.' : 'Orders you have placed. Show the QR code to receive your service.'}
+        description={isAdmin ? 'Every customer order.' : 'Orders you have placed. Show the QR code to receive your service, then pay at the counter.'}
         actions={
           <Link to="/orders/new" className={buttonClass('primary')}>
-            New order
+            Book services
           </Link>
         }
       />
@@ -117,13 +132,12 @@ export default function OrdersPage() {
         )
       ) : (
         <div className="overflow-x-auto rounded-xl border border-line bg-white">
-          <table className="w-full min-w-[52rem] text-left text-sm">
+          <table className="w-full min-w-[56rem] text-left text-sm">
             <thead className="border-b border-line bg-chrome/60 text-steel">
               <tr>
                 <th scope="col" className="px-4 py-3 font-semibold">Order</th>
-                <th scope="col" className="px-4 py-3 font-semibold">Service</th>
+                <th scope="col" className="px-4 py-3 font-semibold">Services</th>
                 {isAdmin && <th scope="col" className="px-4 py-3 font-semibold">Customer</th>}
-                <th scope="col" className="px-4 py-3 text-right font-semibold">Qty</th>
                 <th scope="col" className="px-4 py-3 text-right font-semibold">Total</th>
                 <th scope="col" className="px-4 py-3 font-semibold">Status</th>
                 <th scope="col" className="px-4 py-3 font-semibold">Date</th>
@@ -139,17 +153,27 @@ export default function OrdersPage() {
                     <td className="px-4 py-3"><span className="plate">{formatOrderNo(o.id)}</span></td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <ServiceThumb service={byId.get(o.productId)} name={nameOf(o)} />
-                        <span className="font-semibold">{nameOf(o)}</span>
+                        <ServiceThumb service={byId.get(o.items[0]?.productId)} name={orderTitle(o, byId)} />
+                        <div className="min-w-0">
+                          <p className="font-semibold">{orderTitle(o, byId)}</p>
+                          {o.items.length > 1 && <p className="max-w-xs text-xs text-steel">{orderLines(o, byId)}</p>}
+                          {o.items.length === 1 && o.items[0].quantity > 1 && (
+                            <p className="text-xs text-steel">Quantity {o.items[0].quantity}</p>
+                          )}
+                        </div>
                       </div>
                     </td>
                     {isAdmin && <td className="px-4 py-3 tabular-nums">#{o.clientId}</td>}
-                    <td className="px-4 py-3 text-right tabular-nums">{o.purchaseQuantity}</td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums">{formatPrice(totalOf(o))}</td>
+                    <td className="px-4 py-3 text-right font-semibold tabular-nums">{formatPrice(orderTotal(o, byId))}</td>
                     <td className="px-4 py-3"><StatusBadge status={o.status} /></td>
                     <td className="px-4 py-3 text-steel">{formatDateTime(o.orderDate)}</td>
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap justify-end gap-2">
+                        {isAdmin && o.status === 'Done' && (
+                          <Button size="sm" onClick={() => setPaying(o.id)}>
+                            Take payment
+                          </Button>
+                        )}
                         <Button
                           variant="secondary"
                           size="sm"
@@ -203,7 +227,7 @@ export default function OrdersPage() {
       <PickupCodeDialog
         open={!!showCode}
         code={showCode?.pickupCode ?? ''}
-        title={showCode ? `Order ${formatOrderNo(showCode.id)}: ${nameOf(showCode)}` : ''}
+        title={showCode ? `Order ${formatOrderNo(showCode.id)}: ${orderTitle(showCode, byId)}` : ''}
         redeemed={showCode?.status === 'Redeemed'}
         onEmail={showCode ? () => notificationsApi.sendOrderConfirmation(showCode.id) : undefined}
         onClose={() => setShowCode(null)}
@@ -213,13 +237,24 @@ export default function OrdersPage() {
         {editing && (
           <OrderForm
             services={services}
-            initial={{ productId: editing.productId, purchaseQuantity: editing.purchaseQuantity }}
+            initialItems={editing.items}
+            editing
             submitLabel="Save changes"
             onSubmit={handleUpdate}
             onCancel={() => setEditing(null)}
           />
         )}
       </Modal>
+
+      <CheckoutDialog
+        orderId={paying}
+        services={services}
+        onClose={() => setPaying(null)}
+        onPaid={async (message) => {
+          setNotice(message)
+          await Promise.all([reload(), reloadInvoices()])
+        }}
+      />
 
       <ConfirmDialog
         open={!!deleting}

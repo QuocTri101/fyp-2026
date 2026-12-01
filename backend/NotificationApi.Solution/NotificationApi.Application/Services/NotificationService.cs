@@ -37,16 +37,22 @@ namespace NotificationApi.Application.Services
                 if (string.IsNullOrEmpty(order.PickupCode))
                     return new Response(false, "This order has no pickup code yet. Edit and save it once, or place a new order.");
 
-                var product = await GetAsync<RemoteProduct>($"/api/products/{order.ProductId}", authorization, ct);
-                if (product is null)
-                    return new Response(false, "The service of this order no longer exists.");
+                // One email row per service on the order.
+                var lines = new List<EmailTemplates.OrderLine>();
+                foreach (var item in order.Items)
+                {
+                    var product = await GetAsync<RemoteProduct>($"/api/products/{item.ProductId}", authorization, ct);
+                    if (product is null)
+                        return new Response(false, "A service of this order no longer exists.");
+                    lines.Add(new EmailTemplates.OrderLine(product.Name, item.Quantity, product.Price));
+                }
 
                 var customer = await GetAsync<RemoteUser>($"/api/auth/{order.ClientId}", authorization, ct);
                 if (customer is null || string.IsNullOrWhiteSpace(customer.Email))
                     return new Response(false, "The customer's email address could not be loaded.");
 
                 var message = EmailTemplates.OrderConfirmation(
-                    Company, customer, order, product, qr.CreatePng(order.PickupCode));
+                    Company, customer, order, lines, qr.CreatePng(order.PickupCode));
                 await mail.SendAsync(message, ct);
 
                 LastSent[key] = DateTime.UtcNow;

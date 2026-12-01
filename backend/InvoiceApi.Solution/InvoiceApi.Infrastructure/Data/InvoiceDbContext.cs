@@ -6,6 +6,8 @@ namespace InvoiceApi.Infrastructure.Data
     public class InvoiceDbContext(DbContextOptions<InvoiceDbContext> options) : DbContext(options)
     {
         public DbSet<Invoice> Invoices { get; set; }
+        public DbSet<InvoiceLine> InvoiceLines { get; set; }
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -24,6 +26,14 @@ namespace InvoiceApi.Infrastructure.Data
                 e.Property(i => i.Total).HasPrecision(18, 2);
                 e.Property(i => i.TaxRate).HasPrecision(5, 4);
                 e.Property(i => i.PickupCode).HasMaxLength(12);
+                e.HasMany(i => i.Lines).WithOne().HasForeignKey(l => l.InvoiceId).OnDelete(DeleteBehavior.Cascade);
+            });
+
+            modelBuilder.Entity<InvoiceLine>(e =>
+            {
+                e.Property(l => l.ServiceName).HasMaxLength(200).IsRequired();
+                e.Property(l => l.UnitPrice).HasPrecision(18, 2);
+                e.Property(l => l.LineTotal).HasPrecision(18, 2);
             });
         }
     }

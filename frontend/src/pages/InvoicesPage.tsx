@@ -14,25 +14,25 @@ import { useOrders } from '../features/orders/useOrders'
 import ServiceThumb from '../features/services/ServiceThumb'
 import { useServices } from '../features/services/useServices'
 import PickupCodeDialog from '../features/orders/PickupCodeDialog'
-import { formatOrderNo, formatPrice } from '../lib/format'
+import CheckoutDialog from '../features/payments/CheckoutDialog'
+import { formatDateTime, formatOrderNo, formatPrice } from '../lib/format'
+import { toServiceMap } from '../lib/orders'
 
 export default function InvoicesPage() {
   const { user } = useAuth()
   const isAdmin = !!user && hasRole(user.role, [Roles.Admin])
   const { invoices, loading, error, reload } = useInvoices()
-  const { orders } = useOrders()
+  const { orders, reload: reloadOrders } = useOrders()
   const { services } = useServices()
 
-  // An invoice keeps only the service name, so its picture is found through the order it came from.
-  const serviceByOrder = useMemo(() => {
-    const byId = new Map(services.map((s) => [s.id, s]))
-    return new Map(orders.map((o) => [o.id, byId.get(o.productId)]))
-  }, [orders, services])
+  const byId = useMemo(() => toServiceMap(services), [services])
+  const orderById = useMemo(() => new Map(orders.map((o) => [o.id, o])), [orders])
 
   const [notice, setNotice] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [workingId, setWorkingId] = useState<number | null>(null)
   const [showCode, setShowCode] = useState<Invoice | null>(null)
+  const [paying, setPaying] = useState<number | null>(null)
 
   async function run(invoice: Invoice, action: () => Promise<string | void>) {
     setWorkingId(invoice.id)
@@ -46,6 +46,28 @@ export default function InvoicesPage() {
     } finally {
       setWorkingId(null)
     }
+  }
+
+  // The text for an invoice's first column: "Car wash", or "Car wash + 2 more".
+  const summary = (i: Invoice) =>
+    i.lines.length === 0
+      ? 'No services'
+      : i.lines.length === 1
+        ? i.lines[0].serviceName
+        : `${i.lines[0].serviceName} + ${i.lines.length - 1} more`
+
+  // The picture of the first service. Old invoices have no product id, so the name is the fallback.
+  const thumbFor = (i: Invoice) => {
+    const first = i.lines[0]
+    if (!first) return undefined
+    return first.productId !== null ? byId.get(first.productId) : services.find((s) => s.name === first.serviceName)
+  }
+
+  // Payment is taken once the technician has finished the job (or the order was closed already
+  // and only its invoice is left to settle).
+  const canPay = (i: Invoice) => {
+    const status = orderById.get(i.orderId)?.status
+    return status === 'Done' || status === 'Redeemed'
   }
 
   const sorted = [...invoices].sort((a, b) => b.issuedAt.localeCompare(a.issuedAt))
@@ -80,7 +102,7 @@ export default function InvoicesPage() {
               <tr>
                 <th scope="col" className="px-4 py-3 font-semibold">Invoice</th>
                 <th scope="col" className="px-4 py-3 font-semibold">Order</th>
-                <th scope="col" className="px-4 py-3 font-semibold">Service</th>
+                <th scope="col" className="px-4 py-3 font-semibold">Services</th>
                 {isAdmin && <th scope="col" className="px-4 py-3 font-semibold">Customer</th>}
                 <th scope="col" className="px-4 py-3 text-right font-semibold">Total</th>
                 <th scope="col" className="px-4 py-3 font-semibold">Issued</th>
@@ -95,14 +117,32 @@ export default function InvoicesPage() {
                   <td className="px-4 py-3"><span className="plate">{formatOrderNo(i.orderId)}</span></td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-3">
-                      <ServiceThumb service={serviceByOrder.get(i.orderId)} name={i.serviceName} />
-                      <span>{i.serviceName}</span>
+                      <ServiceThumb service={thumbFor(i)} name={summary(i)} />
+                      <div className="min-w-0">
+                        <p>{summary(i)}</p>
+                        {i.lines.length > 1 && (
+                          <p className="max-w-xs text-xs text-steel">
+                            {i.lines.map((l) => `${l.serviceName} x ${l.quantity}`).join(', ')}
+                          </p>
+                        )}
+                        {i.lines.length === 1 && i.lines[0].quantity > 1 && (
+                          <p className="text-xs text-steel">Quantity {i.lines[0].quantity}</p>
+                        )}
+                      </div>
                     </div>
                   </td>
                   {isAdmin && <td className="px-4 py-3">{i.customerName}</td>}
                   <td className="px-4 py-3 text-right font-semibold tabular-nums">{formatPrice(i.total)}</td>
                   <td className="px-4 py-3 text-steel">{new Date(i.issuedAt).toLocaleDateString()}</td>
-                  <td className="px-4 py-3"><StatusBadge status={i.status} /></td>
+                  <td className="px-4 py-3">
+                    <StatusBadge status={i.status} />
+                    {i.status === 'Paid' && i.paidAt && (
+                      <p className="mt-1 text-xs text-steel">
+                        {i.paymentMethod ? `${i.paymentMethod}, ` : ''}
+                        {formatDateTime(i.paidAt)}
+                      </p>
+                    )}
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap justify-end gap-2">
                       <Button
@@ -124,16 +164,11 @@ export default function InvoicesPage() {
                       {isAdmin && i.status === 'Issued' && (
                         <Button
                           size="sm"
-                          disabled={workingId === i.id}
-                          onClick={() =>
-                            run(i, async () => {
-                              const message = await invoicesApi.setStatus(i.id, 'Paid')
-                              await reload()
-                              return message
-                            })
-                          }
+                          disabled={workingId === i.id || !canPay(i)}
+                          title={canPay(i) ? undefined : 'The service is not finished yet. Payment is taken after the job.'}
+                          onClick={() => setPaying(i.orderId)}
                         >
-                          Mark paid
+                          Take payment
                         </Button>
                       )}
                       {i.pickupCode && (
@@ -150,10 +185,20 @@ export default function InvoicesPage() {
         </div>
       )}
 
+      <CheckoutDialog
+        orderId={paying}
+        services={services}
+        onClose={() => setPaying(null)}
+        onPaid={async (message) => {
+          setNotice(message)
+          await Promise.all([reload(), reloadOrders()])
+        }}
+      />
+
       <PickupCodeDialog
         open={!!showCode}
         code={showCode?.pickupCode ?? ''}
-        title={showCode ? `Order ${formatOrderNo(showCode.orderId)}: ${showCode.serviceName}` : ''}
+        title={showCode ? `Order ${formatOrderNo(showCode.orderId)}: ${summary(showCode)}` : ''}
         onClose={() => setShowCode(null)}
       />
     </>

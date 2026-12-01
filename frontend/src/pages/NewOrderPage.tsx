@@ -17,33 +17,37 @@ export default function NewOrderPage() {
 
   async function handleSubmit(input: OrderInput) {
     if (user?.id == null) throw new Error('Your session has no user id. Please log out and log in again.')
-    await ordersApi.create(user.id, input)
+    const { orderId } = await ordersApi.create(user.id, input)
 
     // The order is placed. Emailing the QR code is a bonus, so a failure here must not look like
-    // a failed order. (The API answers "order placed" without the new id, so the newest order is used.)
-    let notice = 'Order placed.'
-    try {
-      const mine = await ordersApi.listForClient(user.id)
-      const newest = mine.reduce((a, b) => (b.id > a.id ? b : a))
-      notice = `Order placed. ${await notificationsApi.sendOrderConfirmation(newest.id)}`
-    } catch {
-      notice = 'Order placed. The confirmation email could not be sent. You can send it again from the QR code in My orders.'
+    // a failed order.
+    let notice = 'Booking placed. Show the QR code below when you arrive.'
+    if (orderId !== null) {
+      try {
+        notice = `Booking placed. ${await notificationsApi.sendOrderConfirmation(orderId)}`
+      } catch {
+        notice = 'Booking placed. The confirmation email could not be sent, but the QR code is below.'
+      }
     }
-    navigate('/orders', { state: { notice } })
+    // My orders opens the QR code of the new booking, so the customer has it in hand at once.
+    navigate('/orders', { state: { notice, openCode: orderId } })
   }
 
   return (
     <>
-      <PageHeader title="New order" description="Choose a service and a quantity. We email you a QR code to show on the day." />
-      <div className="max-w-xl rounded-xl border border-line bg-white p-6">
+      <PageHeader
+        title="Book services"
+        description="Add one or more services. You get a QR code to show when you arrive, and you pay at the counter after the work is done."
+      />
+      <div className="max-w-2xl rounded-xl border border-line bg-white p-6">
         {error && <Alert kind="error">{error}</Alert>}
         {loading ? (
           <div className="h-48 animate-pulse rounded bg-chrome" />
         ) : (
           <OrderForm
             services={services}
-            initial={preselected ? { productId: preselected, purchaseQuantity: 1 } : undefined}
-            submitLabel="Place order"
+            initialItems={preselected ? [{ productId: preselected, quantity: 1 }] : undefined}
+            submitLabel="Place booking"
             onSubmit={handleSubmit}
             onCancel={() => navigate(-1)}
           />

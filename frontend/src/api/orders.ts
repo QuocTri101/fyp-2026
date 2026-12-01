@@ -2,16 +2,20 @@ import { createCacheBuster } from './cache'
 import { ApiError, http } from './http'
 import type { ApiResponse } from './types'
 
+/** One service on an order, for example "Tire change x 4". */
+export interface OrderItem {
+  productId: number
+  quantity: number
+}
+
 /**
- * An order as OrderApi stores it. The UI shows it as "order" for now; the ERD may turn it
- * into a booking (time slot, status) in Phase 2.
+ * One booking. What was booked is in `items`, one row per service.
  */
 export interface Order {
   id: number
-  productId: number
   clientId: number
-  purchaseQuantity: number
   orderDate: string
+  items: OrderItem[]
   /** The text inside the customer's QR code. Set by the server. */
   pickupCode: string | null
   status: OrderStatus
@@ -28,8 +32,7 @@ export type OrderStatus = 'Confirmed' | 'InProgress' | 'Done' | 'Redeemed'
 
 /** What the user chooses. The id, client and date are filled in by this module. */
 export interface OrderInput {
-  productId: number
-  purchaseQuantity: number
+  items: OrderItem[]
 }
 
 const BASE = '/api/orders'
@@ -75,21 +78,25 @@ export const ordersApi = {
   /** Technician: the work is finished. Only the technician who started the job may do it. */
   finish: (orderId: number) => expectSuccess(http.post<ApiResponse>(`${BASE}/${orderId}/finish`)),
 
-  /** Admin: the customer paid, close the order. Only a finished job can be closed. */
-  redeem: (code: string) => expectSuccess(http.post<ApiResponse>(`${BASE}/redeem`, { code })),
+  /**
+   * Places the booking. Gives back the server's message and the new order's id, so the
+   * QR code can be shown straight away.
+   */
+  async create(clientId: number, input: OrderInput): Promise<{ message: string; orderId: number | null }> {
+    const res = await http.post<ApiResponse & { orderId?: number }>(BASE, {
+      id: 0,
+      clientId,
+      orderDate: new Date().toISOString(),
+      items: input.items,
+    })
+    if (!res.flag) throw new ApiError(400, res.message)
+    cache.bust()
+    return { message: res.message, orderId: res.orderId ?? null }
+  },
 
-  create: (clientId: number, input: OrderInput) =>
-    expectSuccess(
-      http.post<ApiResponse>(BASE, {
-        id: 0,
-        clientId,
-        orderDate: new Date().toISOString(),
-        ...input,
-      }),
-    ),
+  /** Replaces the list of services. Only a booking that has not started can be changed. */
+  update: (order: Order, input: OrderInput) =>
+    expectSuccess(http.put<ApiResponse>(BASE, { ...order, items: input.items })),
 
-  update: (order: Order) => expectSuccess(http.put<ApiResponse>(BASE, order)),
-
-  // OrderApi's DELETE reads the whole object from the body (Phase 2: DELETE /{id}).
-  remove: (order: Order) => expectSuccess(http.delete<ApiResponse>(BASE, order)),
+  remove: (order: Order) => expectSuccess(http.delete<ApiResponse>(`${BASE}/${order.id}`)),
 }

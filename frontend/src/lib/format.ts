@@ -1,13 +1,14 @@
-// The shop sells in Vietnamese dong, so prices show as "150.000 VND" with no decimals.
-// To use another currency, create frontend/.env with, for example, VITE_CURRENCY=USD.
+/**
+ * The shop sells in Vietnamese dong, so prices show as "150.000 VND" with no decimals.
+ * To use another currency, create frontend/.env with, for example, VITE_CURRENCY=USD.
+ */
 const CURRENCY = (import.meta.env.VITE_CURRENCY as string | undefined) ?? 'VND'
+
+/** The admin types prices in thousands: 150 means 150.000 VND (the smallest note is 1.000). */
 export const PRICE_UNIT = 1000
 
 export function formatPrice(value: number): string {
-  if (CURRENCY) {
-    return value.toLocaleString(undefined, { style: 'currency', currency: CURRENCY })
-  }
-  return value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  return value.toLocaleString('vi-VN', { style: 'currency', currency: CURRENCY, currencyDisplay: 'code' })
 }
 
 export function formatDateTime(iso: string): string {
@@ -36,4 +37,20 @@ export function formatPickupCode(code: string): string {
 /** What a person or scanner might type: any case, spaces, dashes. */
 export function normalizeCode(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
+}
+
+/** 0.1 -> "10%" */
+export function formatPercent(fraction: number): string {
+  return `${Math.round(fraction * 1000) / 10}%`
+}
+
+/** Digits only: what is left of "1.250.000 VND" after typing. */
+export function parseMoney(raw: string): number {
+  const digits = raw.replace(/\D/g, '')
+  return digits ? Number(digits) : 0
+}
+
+/** 1250000 -> "1.250.000" (for a money text box). Empty for 0. */
+export function formatMoneyInput(value: number): string {
+  return value > 0 ? value.toLocaleString('vi-VN') : ''
 }
