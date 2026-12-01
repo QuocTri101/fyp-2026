@@ -12,7 +12,9 @@ export function formatPrice(value: number): string {
 }
 
 export function formatDateTime(iso: string): string {
-  const date = new Date(iso)
+  // The server stores UTC but sends no "Z", so tell the browser it is UTC
+  const hasZone = /[zZ]|[+-]\d{2}:?\d{2}$/.test(iso)
+  const date = new Date(hasZone ? iso : iso + 'Z')
   if (Number.isNaN(date.getTime())) return '-'
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 }
